@@ -2,9 +2,28 @@
 
 const COURSE_UID = 'api::course.course';
 const DIRECTION_UID = 'api::direction.direction';
+const PAGE_SIZE = 500;
+
+function parsePage(value) {
+  const page = Number(value);
+  if (!Number.isInteger(page) || page < 1) return 1;
+  return page;
+}
+
+function directionFilter(directionDocumentId) {
+  return {
+    direction: {
+      documentId: { $eq: directionDocumentId },
+    },
+  };
+}
+
+function isEmptyPrice(value) {
+  return value == null || String(value).trim() === '';
+}
 
 function parsePrice(value, label) {
-  if (value == null || value === '') return null;
+  if (isEmptyPrice(value)) return null;
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
 
   const text = String(value).trim();
@@ -16,10 +35,14 @@ function parsePrice(value, label) {
 }
 
 async function writePrices(strapi, documentId, prices) {
-  const data = {
-    default_price: prices.default_price,
-    old_price_rub: prices.old_price_rub,
-  };
+  const data = {};
+  if (Object.prototype.hasOwnProperty.call(prices, 'default_price')) {
+    data.default_price = prices.default_price;
+  }
+  if (Object.prototype.hasOwnProperty.call(prices, 'old_price_rub')) {
+    data.old_price_rub = prices.old_price_rub;
+  }
+  if (!Object.keys(data).length) return;
 
   await strapi.documents(COURSE_UID).update({
     documentId,
@@ -34,32 +57,33 @@ async function writePrices(strapi, documentId, prices) {
   });
 }
 
-async function coursesOfDirection(strapi, directionDocumentId) {
-  const pageSize = 100;
-  let start = 0;
-  const all = [];
+async function countCoursesOfDirection(strapi, directionDocumentId) {
+  return strapi.documents(COURSE_UID).count({
+    filters: directionFilter(directionDocumentId),
+    status: 'published',
+  });
+}
 
-  while (true) {
-    const items = await strapi.documents(COURSE_UID).findMany({
-      filters: {
-        direction: {
-          documentId: { $eq: directionDocumentId },
-        },
-      },
-      fields: ['title', 'default_price', 'old_price_rub'],
-      sort: 'title:asc',
-      status: 'published',
-      start,
-      limit: pageSize,
-    });
+async function coursesPage(strapi, directionDocumentId, page) {
+  const items = await strapi.documents(COURSE_UID).findMany({
+    filters: directionFilter(directionDocumentId),
+    fields: ['title', 'default_price', 'old_price_rub'],
+    sort: 'title:asc',
+    status: 'published',
+    start: (page - 1) * PAGE_SIZE,
+    limit: PAGE_SIZE,
+  });
 
-    const list = items || [];
-    all.push(...list);
-    if (list.length < pageSize) break;
-    start += pageSize;
-  }
+  return items || [];
+}
 
-  return all;
+function mapCourse(item) {
+  return {
+    documentId: item.documentId,
+    title: item.title || '',
+    default_price: item.default_price ?? null,
+    old_price_rub: item.old_price_rub ?? null,
+  };
 }
 
 module.exports = ({ strapi }) => ({
@@ -78,15 +102,27 @@ module.exports = ({ strapi }) => ({
     }));
   },
 
-  async listCourses(directionDocumentId) {
-    const items = await coursesOfDirection(strapi, directionDocumentId);
+  async listCourses(directionDocumentId, pageValue) {
+    if (!directionDocumentId) {
+      throw new Error('Не выбрано направление');
+    }
 
-    return items.map((item) => ({
-      documentId: item.documentId,
-      title: item.title || '',
-      default_price: item.default_price ?? null,
-      old_price_rub: item.old_price_rub ?? null,
-    }));
+    const total = await countCoursesOfDirection(strapi, directionDocumentId);
+    const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
+    const page = Math.min(parsePage(pageValue), pageCount);
+    const items = total ? await coursesPage(strapi, directionDocumentId, page) : [];
+
+    return {
+      data: items.map(mapCourse),
+      meta: {
+        pagination: {
+          page,
+          pageSize: PAGE_SIZE,
+          pageCount: total ? pageCount : 1,
+          total,
+        },
+      },
+    };
   },
 
   async saveChanges(updates) {
@@ -111,7 +147,7 @@ module.exports = ({ strapi }) => ({
     return { updated };
   },
 
-  async applyToDirection({ directionDocumentId, default_price, old_price_rub }) {
+  async applyToDirection({ directionDocumentId, default_price, old_price_rub, page: pageValue }) {
     if (!directionDocumentId) {
       throw new Error('Не выбрано направление');
     }
@@ -121,16 +157,26 @@ module.exports = ({ strapi }) => ({
       old_price_rub: parsePrice(old_price_rub, 'Старая цена'),
     };
 
-    if (prices.default_price == null || prices.old_price_rub == null) {
-      throw new Error('Укажите старую и новую цену');
+    const total = await countCoursesOfDirection(strapi, directionDocumentId);
+    const pageCount = total ? Math.ceil(total / PAGE_SIZE) : 0;
+    const page = parsePage(pageValue);
+
+    if (!total || page > pageCount) {
+      return { updated: 0, page, pageCount, pageSize: PAGE_SIZE, total };
     }
 
-    const courses = await coursesOfDirection(strapi, directionDocumentId);
+    const courses = await coursesPage(strapi, directionDocumentId, page);
 
     for (const course of courses) {
       await writePrices(strapi, course.documentId, prices);
     }
 
-    return { updated: courses.length };
+    return {
+      updated: courses.length,
+      page,
+      pageCount,
+      pageSize: PAGE_SIZE,
+      total,
+    };
   },
 });

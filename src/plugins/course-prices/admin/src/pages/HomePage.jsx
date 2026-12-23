@@ -1,8 +1,48 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Field, Flex, Typography } from '@strapi/design-system';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Field,
+  Flex,
+  NextLink,
+  PageLink,
+  Pagination,
+  PreviousLink,
+  Typography,
+} from '@strapi/design-system';
 import { Page, useFetchClient } from '@strapi/strapi/admin';
 
+const PAGE_SIZE = 500;
+const BATCH_PAUSE_MS = 700;
+
 const toInput = (value) => (value == null ? '' : String(value));
+
+const sleep = (ms) => new Promise((resolve) => {
+  setTimeout(resolve, ms);
+});
+
+const scrollPageTop = () => {
+  window.scrollTo({ top: 0 });
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
+
+  let node = document.querySelector('[data-course-prices]');
+  while (node) {
+    if (node.scrollHeight > node.clientHeight + 8) {
+      node.scrollTop = 0;
+    }
+    node = node.parentElement;
+  }
+};
+
+const chunk = (list, size) => {
+  const parts = [];
+  for (let index = 0; index < list.length; index += size) {
+    parts.push(list.slice(index, index + size));
+  }
+  return parts;
+};
 
 const HomePage = () => {
   const { get, post } = useFetchClient();
@@ -10,6 +50,10 @@ const HomePage = () => {
   const [directions, setDirections] = useState([]);
   const [directionId, setDirectionId] = useState('');
   const [courses, setCourses] = useState([]);
+  const [drafts, setDrafts] = useState({});
+  const [page, setPage] = useState(1);
+  const [pageCount, setPageCount] = useState(1);
+  const [total, setTotal] = useState(0);
   const [bulkOld, setBulkOld] = useState('');
   const [bulkNew, setBulkNew] = useState('');
   const [loadingDirections, setLoadingDirections] = useState(true);
@@ -18,6 +62,7 @@ const HomePage = () => {
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const coursesRequest = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -42,17 +87,25 @@ const HomePage = () => {
     };
   }, [get]);
 
-  const loadCourses = useCallback(async (id) => {
+  const loadCourses = useCallback(async (id, nextPage = 1) => {
     if (!id) {
       setCourses([]);
+      setTotal(0);
+      setPageCount(1);
       return;
     }
 
+    const requestId = coursesRequest.current + 1;
+    coursesRequest.current = requestId;
     setLoadingCourses(true);
     setError('');
 
     try {
-      const { data } = await get(`/course-prices/courses?directionDocumentId=${encodeURIComponent(id)}`);
+      const { data } = await get(
+        `/course-prices/courses?directionDocumentId=${encodeURIComponent(id)}&page=${encodeURIComponent(nextPage)}`,
+      );
+      if (coursesRequest.current !== requestId) return;
+      const pagination = data?.meta?.pagination || {};
       setCourses(
         (data?.data || []).map((item) => ({
           documentId: item.documentId,
@@ -63,27 +116,71 @@ const HomePage = () => {
           initialOld: toInput(item.old_price_rub),
         })),
       );
+      setTotal(pagination.total || 0);
+      setPageCount(pagination.pageCount || 1);
+      setPage(pagination.page || nextPage);
     } catch (err) {
+      if (coursesRequest.current !== requestId) return;
       setCourses([]);
+      setTotal(0);
+      setPageCount(1);
       setError(err?.response?.data?.error?.message || 'Не удалось загрузить курсы');
     } finally {
-      setLoadingCourses(false);
+      if (coursesRequest.current === requestId) {
+        setLoadingCourses(false);
+        requestAnimationFrame(scrollPageTop);
+      }
     }
   }, [get]);
 
   useEffect(() => {
-    loadCourses(directionId);
-  }, [directionId, loadCourses]);
+    loadCourses(directionId, page);
+  }, [directionId, page, loadCourses]);
 
-  const changed = useMemo(
-    () => courses.filter((item) => item.default_price !== item.initialDefault || item.old_price_rub !== item.initialOld),
-    [courses],
+  const visibleCourses = useMemo(
+    () => courses.map((item) => {
+      const draft = drafts[item.documentId];
+      if (!draft) return item;
+      return {
+        ...item,
+        default_price: draft.default_price,
+        old_price_rub: draft.old_price_rub,
+      };
+    }),
+    [courses, drafts],
   );
 
+  const changed = useMemo(() => Object.values(drafts), [drafts]);
+
   const onPriceChange = (documentId, field, value) => {
-    setCourses((list) => list.map((item) => (
-      item.documentId === documentId ? { ...item, [field]: value } : item
-    )));
+    const current = courses.find((item) => item.documentId === documentId);
+    if (!current) return;
+
+    setDrafts((list) => {
+      const previous = list[documentId] || {
+        documentId,
+        default_price: current.default_price,
+        old_price_rub: current.old_price_rub,
+      };
+      const next = { ...previous, [field]: value };
+      const unchanged = next.default_price === current.initialDefault && next.old_price_rub === current.initialOld;
+
+      if (unchanged) {
+        const copy = { ...list };
+        delete copy[documentId];
+        return copy;
+      }
+
+      return { ...list, [documentId]: next };
+    });
+  };
+
+  const onDirectionChange = (id) => {
+    if (id === directionId) return;
+    setDirectionId(id);
+    setPage(1);
+    setDrafts({});
+    setNotice('');
   };
 
   const onSave = async () => {
@@ -94,15 +191,24 @@ const HomePage = () => {
     setNotice('');
 
     try {
-      const { data } = await post('/course-prices/save', {
-        updates: changed.map((item) => ({
-          documentId: item.documentId,
-          default_price: item.default_price,
-          old_price_rub: item.old_price_rub,
-        })),
-      });
-      setNotice(`Сохранено курсов: ${data?.data?.updated ?? changed.length}`);
-      await loadCourses(directionId);
+      const batches = chunk(changed, PAGE_SIZE);
+      let updated = 0;
+
+      for (let index = 0; index < batches.length; index += 1) {
+        const { data } = await post('/course-prices/save', {
+          updates: batches[index].map((item) => ({
+            documentId: item.documentId,
+            default_price: item.default_price,
+            old_price_rub: item.old_price_rub,
+          })),
+        });
+        updated += data?.data?.updated ?? batches[index].length;
+        if (index < batches.length - 1) await sleep(BATCH_PAUSE_MS);
+      }
+
+      setDrafts({});
+      setNotice(`Сохранено курсов: ${updated}`);
+      await loadCourses(directionId, page);
     } catch (err) {
       setError(err?.response?.data?.error?.message || 'Не удалось сохранить цены');
     } finally {
@@ -118,28 +224,53 @@ const HomePage = () => {
     setNotice('');
 
     try {
-      const { data } = await post('/course-prices/apply', {
-        directionDocumentId: directionId,
-        default_price: bulkNew,
-        old_price_rub: bulkOld,
-      });
-      setNotice(`Цена обновлена у курсов: ${data?.data?.updated ?? 0}`);
-      await loadCourses(directionId);
+      let currentPage = 1;
+      let updated = 0;
+      let pages = 1;
+      let totalCourses = total;
+
+      while (currentPage <= pages) {
+        const { data } = await post('/course-prices/apply', {
+          directionDocumentId: directionId,
+          default_price: bulkNew,
+          old_price_rub: bulkOld,
+          page: currentPage,
+        });
+
+        const result = data?.data || {};
+        updated += result.updated ?? 0;
+        pages = result.pageCount || 0;
+        totalCourses = result.total ?? totalCourses;
+        setNotice(`Обновление: пачка ${currentPage} из ${Math.max(pages, 1)}. Готово ${updated} из ${totalCourses}`);
+
+        if (!pages || currentPage >= pages) break;
+        currentPage += 1;
+        await sleep(BATCH_PAUSE_MS);
+      }
+
+      setDrafts({});
+      setNotice(`Цена обновлена у курсов: ${updated}`);
+      await loadCourses(directionId, page);
     } catch (err) {
+      setNotice('');
       setError(err?.response?.data?.error?.message || 'Не удалось обновить цены направления');
     } finally {
       setApplying(false);
     }
   };
 
+  const from = total ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const to = Math.min(page * PAGE_SIZE, total);
+  const busy = saving || applying || loadingCourses;
+
   return (
     <Page.Main>
       <Page.Title>Цены курсов</Page.Title>
-      <Box padding={8}>
+      <Box padding={8} data-course-prices="">
         <Flex direction="column" alignItems="stretch" gap={6}>
           <Flex justifyContent="space-between" alignItems="center">
             <Typography variant="alpha">Цены курсов</Typography>
-            <Button onClick={onSave} disabled={!changed.length || saving || loadingCourses} loading={saving}>
+            <Button onClick={onSave} disabled={!changed.length || busy} loading={saving}>
               Сохранить
             </Button>
           </Flex>
@@ -161,7 +292,8 @@ const HomePage = () => {
               <Button
                 key={item.documentId}
                 variant={item.documentId === directionId ? 'default' : 'tertiary'}
-                onClick={() => setDirectionId(item.documentId)}
+                onClick={() => onDirectionChange(item.documentId)}
+                disabled={applying}
               >
                 {item.title}
               </Button>
@@ -200,12 +332,17 @@ const HomePage = () => {
           </Flex>
 
           {loadingCourses ? <Typography>Загрузка курсов…</Typography> : null}
-          {!loadingCourses && directionId && !courses.length ? (
+          {!loadingCourses && directionId && !total ? (
             <Typography textColor="neutral600">В этом направлении нет опубликованных курсов</Typography>
+          ) : null}
+          {!loadingCourses && total ? (
+            <Typography textColor="neutral600">
+              Показано {from}–{to} из {total}
+            </Typography>
           ) : null}
 
           <Flex direction="column" alignItems="stretch" gap={3}>
-            {courses.map((course) => (
+            {visibleCourses.map((course) => (
               <Flex key={course.documentId} gap={4} alignItems="flex-end" wrap="wrap">
                 <Box style={{ flex: '1 1 240px' }}>
                   <Typography>{course.title}</Typography>
@@ -233,6 +370,39 @@ const HomePage = () => {
               </Flex>
             ))}
           </Flex>
+
+          {pageCount > 1 ? (
+            <Pagination activePage={page} pageCount={pageCount} label="Страницы курсов">
+              <PreviousLink
+                as="button"
+                type="button"
+                disabled={page <= 1 || busy}
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+              >
+                Назад
+              </PreviousLink>
+              {Array.from({ length: pageCount }, (_, index) => index + 1).map((number) => (
+                <PageLink
+                  key={number}
+                  as="button"
+                  type="button"
+                  number={number}
+                  disabled={busy}
+                  onClick={() => setPage(number)}
+                >
+                  {number}
+                </PageLink>
+              ))}
+              <NextLink
+                as="button"
+                type="button"
+                disabled={page >= pageCount || busy}
+                onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+              >
+                Вперёд
+              </NextLink>
+            </Pagination>
+          ) : null}
         </Flex>
       </Box>
     </Page.Main>

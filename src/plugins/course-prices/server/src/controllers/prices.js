@@ -20,7 +20,15 @@ module.exports = {
       return ctx.badRequest('Не выбрано направление');
     }
 
-    await run(ctx, () => strapi.plugin('course-prices').service('prices').listCourses(directionDocumentId));
+    try {
+      const result = await strapi.plugin('course-prices').service('prices').listCourses(
+        directionDocumentId,
+        ctx.query?.page,
+      );
+      ctx.body = result;
+    } catch (error) {
+      ctx.badRequest(error?.message || 'Не удалось загрузить курсы');
+    }
   },
 
   async save(ctx) {
@@ -29,11 +37,12 @@ module.exports = {
   },
 
   async apply(ctx) {
-    const { directionDocumentId, default_price, old_price_rub } = ctx.request.body || {};
+    const { directionDocumentId, default_price, old_price_rub, page } = ctx.request.body || {};
     await run(ctx, () => strapi.plugin('course-prices').service('prices').applyToDirection({
       directionDocumentId,
       default_price,
       old_price_rub,
+      page,
     }));
   },
 };
