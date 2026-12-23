@@ -1106,6 +1106,7 @@ export interface ApiDocumentSectionDocumentSection
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
     doc_preciew: Schema.Attribute.Media<'images'>;
+    docs_image_type: Schema.Attribute.Component<'shared.docs-image-type', true>;
     list_items: Schema.Attribute.Component<'directiond.advantages-item', true>;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<

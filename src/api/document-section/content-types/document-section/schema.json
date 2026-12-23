@@ -31,6 +31,11 @@
       "allowedTypes": [
         "images"
       ]
+    },
+    "docs_image_type": {
+      "type": "component",
+      "component": "shared.docs-image-type",
+      "repeatable": true
     }
   }
 }

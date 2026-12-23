@@ -163,6 +163,20 @@ export interface SharedAboutItemV2 extends Struct.ComponentSchema {
   };
 }
 
+export interface SharedDocsImageType extends Struct.ComponentSchema {
+  collectionName: 'components_shared_docs_image_types';
+  info: {
+    displayName: 'docs_image_type';
+  };
+  attributes: {
+    directions: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::direction.direction'
+    >;
+    img_cod: Schema.Attribute.Media<'images' | 'files' | 'videos' | 'audios'>;
+  };
+}
+
 export interface SharedDocsItem extends Struct.ComponentSchema {
   collectionName: 'components_shared_docs_items';
   info: {
@@ -309,6 +323,7 @@ declare module '@strapi/strapi' {
       'sections.reviews': SectionsReviews;
       'shared.about-item': SharedAboutItem;
       'shared.about-item-v2': SharedAboutItemV2;
+      'shared.docs-image-type': SharedDocsImageType;
       'shared.docs-item': SharedDocsItem;
       'shared.faq-item': SharedFaqItem;
       'shared.for-who-item': SharedForWhoItem;

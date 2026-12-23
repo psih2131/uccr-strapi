@@ -1,0 +1,25 @@
+{
+  "collectionName": "components_shared_docs_image_types",
+  "info": {
+    "displayName": "docs_image_type"
+  },
+  "options": {},
+  "attributes": {
+    "img_cod": {
+      "type": "media",
+      "multiple": false,
+      "allowedTypes": [
+        "images",
+        "files",
+        "videos",
+        "audios"
+      ]
+    },
+    "directions": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::direction.direction"
+    }
+  },
+  "config": {}
+}
