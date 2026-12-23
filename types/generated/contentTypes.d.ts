@@ -1194,6 +1194,37 @@ export interface ApiFormSectionFormSection extends Struct.SingleTypeSchema {
   };
 }
 
+export interface ApiFormsRequestFormsRequest
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'forms_requests';
+  info: {
+    displayName: 'Forms_request';
+    pluralName: 'forms-requests';
+    singularName: 'forms-request';
+  };
+  options: {
+    draftAndPublish: true;
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::forms-request.forms-request'
+    > &
+      Schema.Attribute.Private;
+    name: Schema.Attribute.String;
+    phone: Schema.Attribute.String;
+    publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    url_page: Schema.Attribute.String;
+  };
+}
+
 export interface ApiHeaderComponentHeaderComponent
   extends Struct.SingleTypeSchema {
   collectionName: 'header_components';
@@ -2042,6 +2073,7 @@ declare module '@strapi/strapi' {
       'api::document-section.document-section': ApiDocumentSectionDocumentSection;
       'api::footer-component.footer-component': ApiFooterComponentFooterComponent;
       'api::form-section.form-section': ApiFormSectionFormSection;
+      'api::forms-request.forms-request': ApiFormsRequestFormsRequest;
       'api::header-component.header-component': ApiHeaderComponentHeaderComponent;
       'api::home.home': ApiHomeHome;
       'api::license.license': ApiLicenseLicense;

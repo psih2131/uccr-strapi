@@ -67,6 +67,17 @@
               "type": "contentType"
             }
           ]
+        },
+        {
+          "parent": null,
+          "name": "forms",
+          "id": "grp_402fdc96e6b244539fd46161",
+          "children": [
+            {
+              "uid": "api::forms-request.forms-request",
+              "type": "contentType"
+            }
+          ]
         }
       ]
     },
