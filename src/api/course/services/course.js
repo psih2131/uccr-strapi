@@ -31,44 +31,53 @@ async function findAllPublished(strapi, uid, params) {
 }
 
 module.exports = createCoreService(COURSE_UID, ({ strapi }) => ({
-  async alphabeticalIndex() {
-    const [directions, courses] = await Promise.all([
-      findAllPublished(strapi, DIRECTION_UID, {
-        fields: ['title', 'slug'],
-        sort: 'title:asc',
-      }),
-      findAllPublished(strapi, COURSE_UID, {
-        fields: ['title', 'slug'],
-        populate: {
-          direction: {
-            fields: ['slug'],
-          },
-        },
-        sort: 'title:asc',
-      }),
-    ]);
+  async alphabeticalIndex(directionSlug = '') {
+    const directions = await findAllPublished(strapi, DIRECTION_UID, {
+      fields: ['title', 'slug'],
+      sort: 'title:asc',
+    });
 
-    const coursesByDirection = new Map();
-
-    for (const course of courses) {
-      const title = String(course?.title || '').trim();
-      const slug = String(course?.slug || '').trim();
-      const directionSlug = String(course?.direction?.slug || '').trim();
-      if (!title || !slug || !directionSlug) continue;
-
-      if (!coursesByDirection.has(directionSlug)) {
-        coursesByDirection.set(directionSlug, []);
-      }
-
-      coursesByDirection.get(directionSlug).push({ title, slug });
-    }
-
-    return directions
+    const list = directions
       .filter((direction) => direction?.slug && direction?.title)
       .map((direction) => ({
         slug: direction.slug,
         title: direction.title,
-        courses: coursesByDirection.get(direction.slug) || [],
       }));
+
+    const requestedSlug = String(directionSlug || '').trim();
+    const selected = requestedSlug
+      ? list.find((direction) => direction.slug === requestedSlug) || null
+      : list[0] || null;
+
+    if (!selected) {
+      return {
+        directions: list,
+        direction: null,
+      };
+    }
+
+    const courses = await findAllPublished(strapi, COURSE_UID, {
+      filters: {
+        direction: {
+          slug: { $eq: selected.slug },
+        },
+      },
+      fields: ['title', 'slug'],
+      sort: 'title:asc',
+    });
+
+    return {
+      directions: list,
+      direction: {
+        slug: selected.slug,
+        title: selected.title,
+        courses: courses
+          .map((course) => ({
+            title: String(course?.title || '').trim(),
+            slug: String(course?.slug || '').trim(),
+          }))
+          .filter((course) => course.title && course.slug),
+      },
+    };
   },
 }));
